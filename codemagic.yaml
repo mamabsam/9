@@ -1,0 +1,33 @@
+workflows:
+  sam-apk:
+    name: SAM APK
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      java: 17
+      vars:
+        GRADLE_VER: "8.2"
+    cache:
+      cache_paths:
+        - ~/.gradle/caches
+    scripts:
+      - name: Install Gradle
+        script: |
+          set -e
+          curl -sSLo gradle.zip "https://services.gradle.org/distributions/gradle-${GRADLE_VER}-bin.zip"
+          unzip -q gradle.zip
+          echo "GRADLE_BIN=$PWD/gradle-${GRADLE_VER}/bin/gradle" >> $CM_ENV
+      - name: Build debug APK
+        script: |
+          set -e
+          $GRADLE_BIN assembleDebug --no-daemon --stacktrace
+    artifacts:
+      - app/build/outputs/apk/debug/*.apk
+      - app/build/outputs/logs/*.txt
+    publishing:
+      email:
+        recipients:
+          - your@email.com
+        notify:
+          success: true
+          failure: true
