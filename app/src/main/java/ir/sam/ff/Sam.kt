@@ -849,7 +849,7 @@ class MainActivity : Activity() {
     private fun go() {
         Prefs.setMaster(true)
         OverlayService.start(this)
-        SamVpnService.stot(this)
+        SamVpnService.stop(this)
         Toast.makeText(this, "SAM روشن شد — وارد بازی شو", Toast.LENGTH_SHORT).show()
     }
 
