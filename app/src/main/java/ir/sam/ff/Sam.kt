@@ -994,7 +994,7 @@ class MainActivity : Activity() {
         tvP.text = if (Prefs.patchApplied()) "پچ اعمال شد" else "پچ اعمال نشد"
     }
 
-    private fun go() {ا
+    private fun go() {
         Prefs.setMaster(true)
         OverlayService.start(this)
         SamVpnService.start(this)
