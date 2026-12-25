@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -43,7 +44,10 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.random.Random
 
 // ==================== تنظیمات ====================
@@ -54,35 +58,36 @@ object Prefs {
             sp = c.applicationContext.getSharedPreferences("sam", Context.MODE_PRIVATE)
     }
     fun master() = sp.getBoolean("master", false)
-    fun setMaster(v: Boolean) = sp.edit().putBoolean("master", v).apply()
+    fun setMaster(v: Boolean) { sp.edit().putBoolean("master", v).apply(); Live.invalidate() }
     fun enabled(id: String) = sp.getBoolean("on_$id", Module.defaultOn.contains(id))
-    fun setEnabled(id: String, v: Boolean) = sp.edit().putBoolean("on_$id", v).apply()
+    fun setEnabled(id: String, v: Boolean) { sp.edit().putBoolean("on_$id", v).apply(); Live.invalidate() }
     fun percent(id: String) = sp.getInt("pct_$id", Module.byId(id)?.default ?: 60)
     fun setPercent(id: String, v: Int) {
         val m = Module.byId(id) ?: return
-        sp.edit().putInt("pct_$id", v.coerceIn(m.min, m.max)).apply()
+        sp.edit().putInt("pct_$id", v.coerceIn(m.min, m.max)).apply(); Live.invalidate()
     }
     fun patchApplied() = sp.getBoolean("patched", false)
-    fun setPatchApplied(v: Boolean) = sp.edit().putBoolean("patched", v).apply()
+    fun setPatchApplied(v: Boolean) { sp.edit().putBoolean("patched", v).apply() }
 }
 
 enum class Module(
     val id: String, val title: String, val min: Int, val max: Int,
     val default: Int, val warnAbove: Int?, val help: String
 ) {
-    HEADSHOT("headshot", "هدشات خودکار", 0, 100, 92, null, "محدوده امن ۹۰ تا ۹۶"),
-    VEST("vest", "وست ← هد", 40, 100, 50, 80, "بالای ۸۰ ریسک بن بالا می‌رود"),
-    AIMLOCK("aimlock", "قفل روی هدف", 0, 100, 65, 95, "بالای ۹۵ بات‌مانند می‌شود"),
-    STRAIGHT("straight", "تیر مستقیم", 0, 100, 100, null, "۱۰۰ یعنی بدون افت گلوله"),
-    RECOIL("recoil", "کنترل ریکویل", 0, 100, 70, 92, "بالای ۹۲ برای اسنایپر زیاد است"),
-    TRIGGER("trigger", "تریگر", 0, 100, 60, 90, "بالای ۹۰ تیر اضافه می‌سوزاند"),
-    ESP("esp", "ESP خاموش", 0, 100, 85, null, "قوی‌تر = دقت بیشتر، تأخیر کمتر"),
-    ANTIBAN("antiban", "سپر ضدبن", 0, 100, 80, null, "پایین آوردنش بن را بالا می‌برد"),
-    FILEPATCH("filepatch", "پچ فایل بازی", 0, 100, 100, null, "بعد از هر آپدیت دوباره بزن");
+    HEADSHOT("headshot", "هدشات خودکار", 0, 100, 95, null, "درصد = سهم کشش به خط سر؛ ۰ خاموش، ۱۰۰ حداکثر"),
+    HEIGHT("height", "ارتفاع خط سر", 20, 100, 55, null, "دورتر = کمتر (۳۰ تا ۴۰)، نزدیک = بیشتر (۷۰ به بالا)"),
+    VEST("vest", "وست ← هد", 0, 100, 55, 80, "فقط زیر ۲.۵ درجه از سر فعال است و کشش را تمام می‌کند"),
+    AIMLOCK("aimlock", "قفل روی هدف", 0, 100, 60, 95, "درصد = سهم کشش افقی و عمودی به هدف پیش‌بینی‌شده"),
+    STRAIGHT("straight", "تیر مستقیم", 0, 100, 100, null, "درصد = حذف رول؛ ۱۰۰ یعنی رول کاملاً صفر"),
+    RECOIL("recoil", "کنترل ریکویل", 0, 100, 70, 92, "درصد = شدت جبران؛ ۱۰۰ = ۰.۴۵ درجه در پکت"),
+    TRIGGER("trigger", "تریگر", 0, 100, 60, 90, "درصد = تقویت کشش در نزدیکی هدف؛ ۱۰۰ = ۱.۶ برابر زیر ۰.۵ درجه"),
+    ESP("esp", "پیش‌بینی حرکت", 0, 100, 85, null, "درصد = ضریب پیش‌بینی؛ ۱۰۰ = یک فریم کامل جلوتر"),
+    ANTIBAN("antiban", "سپر ضدبن", 0, 100, 90, null, "درصد = لرزش، رد پکت، مکث واکنش، نرمی گام و منطقهٔ مرده"),
+    FILEPATCH("filepatch", "پچ فایل بازی", 0, 100, 80, 100, "درصد = مقدار واقعی هیت‌باکس و ریکویل؛ بالای ۸۵ محسوس‌تر و کمی پرریسک‌تر");
 
     companion object {
         val all = values().toList()
-        val defaultOn = setOf(HEADSHOT.id, STRAIGHT.id, ESP.id, ANTIBAN.id, FILEPATCH.id)
+        val defaultOn = setOf(HEADSHOT.id, HEIGHT.id, STRAIGHT.id, ESP.id, ANTIBAN.id, FILEPATCH.id)
         fun byId(id: String) = all.firstOrNull { it.id == id }
     }
 }
@@ -101,6 +106,13 @@ class Snapshot private constructor(
     }
 }
 
+/** یک اسنپ‌شات کش‌شده تا هر پکت مجبور به خواندن prefs نباشد */
+object Live {
+    @Volatile private var snap: Snapshot? = null
+    fun get(): Snapshot = snap ?: Snapshot.load().also { snap = it }
+    fun invalidate() { snap = null }
+}
+
 // ==================== لایه انسان‌ساز ====================
 object Stealth {
     val rnd = java.util.Random(System.nanoTime())
@@ -109,36 +121,32 @@ object Stealth {
     fun begin() { boot = SystemClock.elapsedRealtime() }
     fun warm() = SystemClock.elapsedRealtime() - boot > 3000
 
-    fun scale(ab: Int) = 1.0f - (ab.coerceIn(0, 100) / 100f) * 0.35f
-    fun noise(ab: Int) = 0.06f + (ab.coerceIn(0, 100) / 100f) * 0.10f
-    fun skip(ab: Int) = 0.010f + (ab.coerceIn(0, 100) / 100f) * 0.030f
-    fun dead(ab: Int) = 0.30f + (ab.coerceIn(0, 100) / 100f) * 0.40f
-
     fun jit(v: Float) = (rnd.nextFloat() - 0.5f) * 2f * v
 }
 
 // ==================== موتور هدف ====================
 object AimEngine {
-    class Target(var yaw: Float, var pitch: Float, var head: Float, var seen: Long)
-    private val list = ArrayList<Target>()
+    private val buf = ArrayList<FloatArray>()
 
     @Synchronized
-    fun observe(yaw: Float, pitch: Float) {
-        val now = System.currentTimeMillis()
-        list.removeAll { now - it.seen > 1500 }
-        val ex = list.firstOrNull { kotlin.math.abs(it.yaw - yaw) < 3f }
-        if (ex != null) { ex.pitch = pitch; ex.head = pitch - 0.9f; ex.seen = now }
-        else { list.add(Target(yaw, pitch, pitch - 0.9f, now)); if (list.size > 12) list.removeAt(0) }
+    fun push(y: Float, p: Float) {
+        buf.add(floatArrayOf(y, p))
+        if (buf.size > 4) buf.removeAt(0)
     }
 
+    @Synchronized fun reset() = buf.clear()
+
+    /** هدف = نمونهٔ آخر + سرعت حرکت × ضریب پیش‌بینی */
     @Synchronized
-    fun nearest(): Target? {
-        val now = System.currentTimeMillis()
-        list.removeAll { now - it.seen > 1500 }
-        return list.maxByOrNull { it.seen }
+    fun predict(lead: Float): FloatArray? {
+        if (buf.size < 2) return null
+        val a = buf[buf.size - 1]; val b = buf[buf.size - 2]
+        val vy = wrap(a[0] - b[0]); val vp = a[1] - b[1]
+        if (abs(vy) > 40f) return floatArrayOf(a[0], a[1])   // پرش = ریسپاون
+        return floatArrayOf(a[0] + vy * lead, a[1] + vp * lead)
     }
 
-    @Synchronized fun clear() = list.clear()
+    private fun wrap(d: Float) = if (d > 180f) d - 360f else if (d < -180f) d + 360f else d
 }
 
 // ==================== پکیج ====================
@@ -215,77 +223,124 @@ object Packets {
         w16(p, 36, csum(p, 20, 20 + data.size, pseudo(s, d, TCP, 20 + data.size)))
         return p
     }
+
+    /** SYN|ACK با اعلام MSS تا طرف مقابل سگمنت بزرگ‌تر از MTU تونل نفرستد */
+    fun tcpMss(s: Int, d: Int, sp: Int, dp: Int, sq: Int, ak: Int, fl: Int): ByteArray {
+        val t = 44; val p = ByteArray(t)
+        System.arraycopy(ipH(t, TCP, s, d), 0, p, 0, 20)
+        w16(p, 20, sp); w16(p, 22, dp); w32(p, 24, sq); w32(p, 28, ak)
+        p[32] = (6 shl 4).toByte(); p[33] = fl.toByte()
+        w16(p, 34, 65535); w16(p, 36, 0); w16(p, 38, 0)
+        p[40] = 2; p[41] = 4; w16(p, 42, 1460)
+        w16(p, 36, csum(p, 20, 24, pseudo(s, d, TCP, 24)))
+        return p
+    }
 }
 
 object PacketEngine {
-    private const val MAX_STEP = 2.2f
+    private const val MAX_STEP = 2.4f
+
+    @Volatile private var lockOff = -1
+    private var streak = 0
+    private var hold = 0
+    private var bias = 0f
+    private var lastY = 0f; private var lastP = 0f
 
     private fun f(b: ByteArray, o: Int) = Float.fromBits(Packets.i32(b, o))
     private fun put(b: ByteArray, o: Int, v: Float) = Packets.w32(b, o, v.toBits())
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
+    private fun wrap(d: Float) = if (d > 180f) d - 360f else if (d < -180f) d + 360f else d
+    /** وزن خام: خاموش = ۰، روشن = درصد/۱۰۰ × سقف */
+    private fun w(id: String, s: Snapshot, cap: Float) = if (s.on(id)) s.pct(id) / 100f * cap else 0f
+    /** جمع وزنی که هرگز از ۱ رد نمی‌شود */
+    private fun blend(cur: Float, w: Float) = 1f - (1f - cur) * (1f - w)
 
-    private fun find(p: ByteArray): Int? {
-        var i = 0
-        while (i + 12 <= p.size) {
-            val a = f(p, i); val b = f(p, i + 4); val c = f(p, i + 8)
-            if (a > -360f && a < 360f && b > -90f && b < 90f && c > -180f && c < 180f &&
-                !(a == 0f && b == 0f && c == 0f)) return i
-            i += 4
-        }
-        return null
+    private fun sane(a: Float, b: Float, c: Float) =
+        a.isFinite() && b.isFinite() && c.isFinite() &&
+        a > -360f && a < 360f && b > -90f && b < 90f && c > -180f && c < 180f &&
+        !(a == 0f && b == 0f && c == 0f)
+
+    private fun probe(p: ByteArray, o: Int): Boolean {
+        if (o < 0 || o + 12 > p.size) return false
+        val a = f(p, o); val b = f(p, o + 4); val c = f(p, o + 8)
+        if (!sane(a, b, c)) return false
+        if (streak > 0 && (abs(a - lastY) > 45f || abs(b - lastP) > 30f)) return false
+        return true
     }
 
+    private fun scan(p: ByteArray): Int {
+        var i = 0
+        while (i + 12 <= p.size) { if (probe(p, i)) return i; i += 4 }
+        return -1
+    }
+
+    fun reset() { lockOff = -1; streak = 0; hold = 0; bias = 0f }
+
     fun process(p: ByteArray, s: Snapshot): ByteArray {
-        if (!s.master || p.size < 24) return p
-        if (!Stealth.warm()) return p
+        if (!s.master || !Stealth.warm()) return p
 
-        val ab = if (s.on("antiban")) s.pct("antiban") else 100
-        if (Stealth.rnd.nextFloat() < Stealth.skip(ab)) return p
+        val b = if (s.on("antiban")) s.pct("antiban") / 100f else 0f
+        if (Stealth.rnd.nextFloat() < b * 0.04f) return p
 
-        val o = find(p) ?: return p
-        var yaw = f(p, o)
-        var pitch = f(p, o + 4)
-        var roll = f(p, o + 8)
-        val t = AimEngine.nearest() ?: run { AimEngine.observe(yaw, pitch); return p }
+        val o = if (lockOff >= 0 && probe(p, lockOff)) lockOff else scan(p)
+        if (o < 0) { lockOff = -1; streak = 0; return p }
 
-        val sc = Stealth.scale(ab)
-        var aimYaw = yaw
-        var aimPitch = pitch
+        var yaw = f(p, o); var pitch = f(p, o + 4); var roll = f(p, o + 8)
+        AimEngine.push(yaw, pitch)
+        lastY = yaw; lastP = pitch
 
-        if (s.on("straight")) {
-            val k = s.pct("straight") / 100f * sc
-            aimYaw = lerp(aimYaw, t.yaw, k)
-            roll = lerp(roll, 0f, k)
-        }
-        if (s.on("esp")) {
-            aimYaw = lerp(aimYaw, t.yaw, s.pct("esp") / 100f * 0.25f * sc)
-        }
-        if (s.on("aimlock")) {
-            val k = s.pct("aimlock") / 100f * 0.75f * sc
-            aimYaw = lerp(aimYaw, t.yaw, k)
-            aimPitch = lerp(aimPitch, t.pitch, k)
-        }
-        if (s.on("headshot")) {
-            val k = s.pct("headshot") / 100f * 0.55f * sc
-            aimYaw = lerp(aimYaw, t.yaw, k)
-            aimPitch = lerp(aimPitch, t.head, k)
-        }
-        if (s.on("recoil")) {
-            aimPitch -= s.pct("recoil") / 100f * 0.35f * sc
-        }
+        if (lockOff != o) { lockOff = o; streak = 0 }
+        if (streak < 3) { streak++; return p }
 
-        if (kotlin.math.abs(aimYaw - yaw) < Stealth.dead(ab) &&
-            kotlin.math.abs(aimPitch - pitch) < Stealth.dead(ab)) return p
+        val lead = w("esp", s, 1f)
+        val t = AimEngine.predict(lead) ?: return p
 
-        val dy = (aimYaw - yaw).coerceIn(-MAX_STEP, MAX_STEP)
-        val dp = (aimPitch - pitch).coerceIn(-MAX_STEP, MAX_STEP)
+        // خط سر دو مرحله‌ای: جهش بزرگ از بدن، بعد نشستن نرم روی خود سر
+        val base = 0.15f + w("height", s, 1.00f)
+        val acq = abs((t[1] - base) - pitch) > 1.2f
+        val headPitch = t[1] - (if (acq) base else base * 0.35f)
 
-        yaw += dy + Stealth.jit(Stealth.noise(ab) * 0.5f)
-        pitch += dp + Stealth.jit(Stealth.noise(ab))
-        roll += Stealth.jit(0.02f)
+        val dy = wrap(t[0] - yaw)
+        val dp = t[1] - pitch
+        val dh = headPitch - pitch
+
+        var k = 0f
+        k = blend(k, w("straight", s, 0.60f))
+        k = blend(k, w("aimlock", s, 0.85f))
+        k = blend(k, w("headshot", s, 0.85f))
+        if (abs(dy) < 1.5f && abs(dh) in 0.15f..2.5f)
+            k = blend(k, w("vest", s, 0.90f))
+
+        val dist = hypot(dy.toDouble(), dp.toDouble()).toFloat()
+        if (dist < 3.0f - w("trigger", s, 1f) * 2.5f) k *= 1f + w("trigger", s, 0.60f)
+        k = k.coerceIn(0f, 1f)
+
+        // مکث واکنش انسانی روی هدف تازه
+        if (abs(dy) > 3f) hold = 2
+        var kk = k
+        if (hold > 0) { kk = k * 0.40f; hold-- }
+
+        var pTarget = t[1]
+        val pitchW = blend(w("headshot", s, 1f),
+            if (abs(dy) < 1.5f) w("vest", s, 1f) else 0f)
+        if (pitchW > 0f) pTarget = lerp(pTarget, headPitch, pitchW)
+
+        val remaining = abs(pTarget - pitch)
+        val stepCap = MAX_STEP * (1f - b * 0.5f) * (if (remaining < 0.6f) 0.25f else 1f)
+        val dead = 0.15f + b * 0.45f
+        val sY = (dy * kk).coerceIn(-stepCap, stepCap)
+        val sP = ((pTarget - pitch) * kk).coerceIn(-stepCap, stepCap)
+        val rollK = w("straight", s, 1f)
+        val recoilPull = if (dist > dead * 2f) w("recoil", s, 0.45f) else 0f
+
+        if (abs(sY) < dead && abs(sP) < dead && rollK <= 0f && recoilPull == 0f) return p
+
+        if (Stealth.rnd.nextFloat() < 0.02f) bias = Stealth.jit(0.15f)
+        yaw = wrap(yaw + sY + bias + Stealth.jit(b * 0.06f))
+        pitch += sP - recoilPull + Stealth.jit(b * 0.12f)
+        if (rollK > 0f) roll = lerp(roll, 0f, rollK)
 
         put(p, o, yaw); put(p, o + 4, pitch); put(p, o + 8, roll)
-        AimEngine.observe(yaw, pitch)
         return p
     }
 }
@@ -302,16 +357,37 @@ object GamePatcher {
         "/sdcard/Android/data/com.dts.freefireth/files",
         "/sdcard/Android/data/com.dts.freefiremax/files"
     )
-    private val RULES = listOf(
-        """"hitbox_head_scale"\s*:\s*([0-9.]+)""" to """"hitbox_head_scale":1.120""",
-        """"head_shot_factor"\s*:\s*([0-9.]+)""" to """"head_shot_factor":1.080""",
-        """"aim_lock_body_to_head"\s*:\s*([0-9.]+)""" to """"aim_lock_body_to_head":0.950""",
-        """"recoil_scale"\s*:\s*([0-9.]+)""" to """"recoil_scale":0.780"""
-    )
+    private const val IDX = "index.txt"
+
+    private fun fmt(v: Float) = String.format(Locale.US, "%.3f", v)
+
+    private fun rules(pct: Int): List<Pair<Regex, String>> {
+        val p = pct.coerceIn(0, 100) / 100f
+        return listOf(
+            Regex(""""hitbox_head_scale"\s*:\s*[0-9.]+""") to """"hitbox_head_scale":${fmt(1f + p * 0.22f)}""",
+            Regex(""""head_shot_factor"\s*:\s*[0-9.]+""") to """"head_shot_factor":${fmt(1f + p * 0.14f)}""",
+            Regex(""""aim_lock_body_to_head"\s*:\s*[0-9.]+""") to """"aim_lock_body_to_head":${fmt(p)}""",
+            Regex(""""recoil_scale"\s*:\s*[0-9.]+""") to """"recoil_scale":${fmt(1f - p * 0.30f)}"""
+        )
+    }
+
+    private fun readIndex(bk: File): LinkedHashMap<String, String> {
+        val m = LinkedHashMap<String, String>()
+        val f = File(bk, IDX); if (!f.isFile) return m
+        runCatching {
+            f.readLines().forEach { line ->
+                val i = line.indexOf('\t')
+                if (i > 0) m[line.substring(i + 1)] = line.substring(0, i)
+            }
+        }
+        return m
+    }
 
     fun apply(c: Context): String {
         Prefs.init(c)
         val bk = File(c.filesDir, "bk").apply { mkdirs() }
+        val idx = readIndex(bk)
+        val rl = rules(Prefs.percent(Module.FILEPATCH.id))
         var n = 0
         for (r in ROOTS) {
             val d = File(r); if (!d.isDirectory) continue
@@ -321,11 +397,16 @@ object GamePatcher {
                     val txt = runCatching { f.readText() }.getOrNull() ?: return@forEach
                     if (!txt.contains("hitbox") && !txt.contains("recoil") &&
                         !txt.contains("head_shot")) return@forEach
-                    val b = File(bk, f.absolutePath.replace('/', '_'))
-                    if (!b.exists()) runCatching { b.writeText(txt) }
+                    if (!idx.containsKey(f.absolutePath)) {
+                        val name = "f${idx.size}"
+                        if (runCatching { File(bk, name).writeText(txt) }.isSuccess) {
+                            idx[f.absolutePath] = name
+                            runCatching { File(bk, IDX).appendText("$name\t${f.absolutePath}\n") }
+                        }
+                    }
                     var out = txt
-                    for ((re, rep) in RULES) out = out.replace(Regex(re), rep)
-                    if (out != txt) { runCatching { f.writeText(out) }; n++ }
+                    for ((re, rep) in rl) out = re.replace(out, rep)
+                    if (out != txt && runCatching { f.writeText(out) }.isSuccess) n++
                 }
         }
         Prefs.setPatchApplied(n > 0)
@@ -335,11 +416,13 @@ object GamePatcher {
     fun restore(c: Context): String {
         Prefs.init(c)
         val bk = File(c.filesDir, "bk")
-        if (!bk.isDirectory) return "بکاپی نیست"
+        val idx = readIndex(bk)
+        if (idx.isEmpty()) return "بکاپی نیست"
         var n = 0
-        bk.listFiles()?.forEach { b ->
-            val t = File(b.name.replace('_', '/'))
-            if (t.parentFile?.exists() == true) { runCatching { t.writeText(b.readText()); n++ } }
+        for ((path, name) in idx) {
+            val src = File(bk, name); if (!src.isFile) continue
+            val t = File(path); if (t.parentFile?.exists() != true) continue
+            if (runCatching { t.writeText(src.readText()) }.isSuccess) n++
         }
         Prefs.setPatchApplied(false)
         return "بازگردانی روی $n فایل"
@@ -366,38 +449,54 @@ class UdpProxy(
     private val write: (ByteArray) -> Unit,
     private val protect: (DatagramSocket) -> Boolean
 ) {
-    private class S(val sock: DatagramSocket) { @Volatile var alive = true }
+    private class S(val sock: DatagramSocket) {
+        @Volatile var alive = true
+        @Volatile var last = SystemClock.elapsedRealtime()
+    }
     private val map = ConcurrentHashMap<String, S>()
 
-    fun handle(p: ByteArray) {
-        val s = Packets.srcIp(p); val d = Packets.dstIp(p)
-        val sp = Packets.srcPort(p); val dp = Packets.dstPort(p)
-        val data = Packets.payload(p); if (data.isEmpty()) return
-        val k = "$s:$sp>$d:$dp"
-        val ses = map.getOrPut(k) { make(s, sp, d, dp) ?: return }
-        val out = PacketEngine.process(data.copyOf(), Snapshot.load())
-        try {
-            ses.sock.send(DatagramPacket(out, out.size, InetAddress.getByAddress(ip(d)), dp))
-        } catch (_: Exception) { map.remove(k); ses.sock.close() }
+    init {
+        Thread {
+            while (true) {
+                Thread.sleep(5000)
+                val now = SystemClock.elapsedRealtime()
+                map.entries.filter { now - it.value.last > 30_000 }.forEach {
+                    map.remove(it.key); it.value.alive = false; runCatching { it.value.sock.close() }
+                }
+            }
+        }.also { it.isDaemon = true; it.start() }
     }
 
-    private fun make(s: Int, sp: Int, d: Int, dp: Int): S? = try {
+    fun handle(p: ByteArray, mutate: Boolean) {
+        val s = Packets.srcIp(p); val d = Packets.dstIp(p)
+        val sp = Packets.srcPort(p); val dp = Packets.dstPort(p)
+        val data = Packets.payload(p)
+        val k = "$s:$sp>$d:$dp"
+        val ses = map[k] ?: make(k, s, sp, d, dp) ?: return
+        ses.last = SystemClock.elapsedRealtime()
+        val out = if (mutate) PacketEngine.process(data.copyOf(), Live.get()) else data
+        try {
+            ses.sock.send(DatagramPacket(out, out.size, InetAddress.getByAddress(ip(d)), dp))
+        } catch (_: Exception) { map.remove(k); ses.alive = false; runCatching { ses.sock.close() } }
+    }
+
+    private fun make(k: String, s: Int, sp: Int, d: Int, dp: Int): S? = try {
         val sock = DatagramSocket(); protect(sock)
-        val ses = S(sock)
+        val ses = S(sock); map[k] = ses
         Thread {
-            val buf = ByteArray(65535)
+            val buf = ByteArray(2048)
             while (ses.alive) {
                 try {
                     val pkt = DatagramPacket(buf, buf.size); sock.receive(pkt)
-                    val r = PacketEngine.process(pkt.data.copyOfRange(0, pkt.length), Snapshot.load())
-                    write(Packets.udp(d, s, dp, sp, r))
+                    ses.last = SystemClock.elapsedRealtime()
+                    write(Packets.udp(d, s, dp, sp, pkt.data.copyOfRange(0, pkt.length)))
                 } catch (_: Exception) { ses.alive = false }
             }
         }.also { it.isDaemon = true; it.start() }
         ses
     } catch (_: Exception) { null }
 
-    fun close() { map.values.forEach { it.alive = false; it.sock.close() }; map.clear() }
+    fun close() { map.values.forEach { it.alive = false; runCatching { it.sock.close() } }; map.clear() }
     private fun ip(v: Int) =
         byteArrayOf((v ushr 24).toByte(), (v ushr 16).toByte(), (v ushr 8).toByte(), v.toByte())
 }
@@ -407,10 +506,14 @@ class TcpRelay(
     private val write: (ByteArray) -> Unit,
     private val protect: (Socket) -> Boolean
 ) {
-    private class C(val sock: Socket) {
+    private class C(val key: String) {
         @Volatile var alive = true
-        var mine = Random.nextInt(1, Int.MAX_VALUE)
-        var peer = 0
+        @Volatile var connected = false
+        @Volatile var sock: Socket? = null
+        val isn = Random.nextInt(1 shl 20, Int.MAX_VALUE)
+        var mine = isn
+        @Volatile var peer = 0
+        val queue = ArrayList<ByteArray>()
     }
     private val map = ConcurrentHashMap<String, C>()
 
@@ -418,44 +521,74 @@ class TcpRelay(
         val s = Packets.srcIp(p); val d = Packets.dstIp(p)
         val sp = Packets.srcPort(p); val dp = Packets.dstPort(p)
         val fl = Packets.flags(p); val k = "$s:$sp>$d:$dp"
-        val c = map[k]
-        if (c == null && fl and Packets.SYN != 0) { open(k, s, sp, d, dp, Packets.seq(p)); return }
-        if (c == null) return
+
+        if (fl and Packets.SYN != 0 && fl and Packets.ACK == 0) {
+            val ex = map[k]
+            if (ex == null) open(k, s, sp, d, dp, Packets.seq(p))
+            else if (!ex.connected)
+                write(Packets.tcp(d, s, dp, sp, ex.isn, ex.peer, Packets.SYN or Packets.ACK, ByteArray(0)))
+            return
+        }
+
+        val c = map[k] ?: return
         if (fl and Packets.RST != 0) { close(k); return }
+
         val data = Packets.payload(p)
         if (data.isNotEmpty()) {
             c.peer = Packets.seq(p) + data.size
-            try { c.sock.getOutputStream().write(data) } catch (_: Exception) { close(k); return }
-            send(c, d, s, dp, sp, Packets.ACK or Packets.PSH, ByteArray(0))
+            synchronized(c.queue) {
+                if (c.connected) {
+                    try { c.sock!!.getOutputStream().write(data) } catch (_: Exception) { close(k); return }
+                } else if (c.queue.size < 64) c.queue.add(data)
+            }
+            ack(c, d, s, dp, sp)
         } else if (fl and Packets.ACK != 0) c.peer = Packets.seq(p)
-        if (fl and Packets.FIN != 0) close(k)
+
+        if (fl and Packets.FIN != 0) runCatching { c.sock?.shutdownOutput() }
     }
 
-    private fun open(k: String, s: Int, sp: Int, d: Int, dp: Int, peer: Int) {
+    private fun ack(c: C, s: Int, d: Int, sp: Int, dp: Int) = synchronized(c) {
+        write(Packets.tcp(s, d, sp, dp, c.mine, c.peer, Packets.ACK, ByteArray(0)))
+    }
+
+    private fun send(c: C, s: Int, d: Int, sp: Int, dp: Int, fl: Int, data: ByteArray) = synchronized(c) {
+        write(Packets.tcp(s, d, sp, dp, c.mine, c.peer, fl, data))
+        c.mine += data.size + if (fl and (Packets.SYN or Packets.FIN) != 0) 1 else 0
+    }
+
+    private fun open(k: String, s: Int, sp: Int, d: Int, dp: Int, isn: Int) {
+        val c = C(k); c.peer = isn + 1
+        map[k] = c
+        write(Packets.tcpMss(d, s, dp, sp, c.isn, c.peer, Packets.SYN or Packets.ACK))
+        c.mine = c.isn + 1
+
         Thread {
             try {
-                val sock = Socket(); protect(sock)
+                val sock = Socket(); protect(sock); sock.tcpNoDelay = true
                 sock.connect(InetSocketAddress(InetAddress.getByAddress(ip(d)), dp), 5000)
-                val c = C(sock); c.peer = peer + 1; map[k] = c
-                send(c, d, s, dp, sp, Packets.SYN or Packets.ACK, ByteArray(0))
-                val inp = sock.getInputStream(); val buf = ByteArray(8192)
+                c.sock = sock
+                synchronized(c.queue) {
+                    c.connected = true
+                    val o = sock.getOutputStream()
+                    while (c.queue.isNotEmpty()) o.write(c.queue.removeAt(0))
+                }
+                val inp = sock.getInputStream()
+                val buf = ByteArray(1400)                  // ≤ MTU منهای هدرها
                 while (c.alive) {
                     val n = try { inp.read(buf) } catch (_: Exception) { -1 }
                     if (n <= 0) break
                     send(c, d, s, dp, sp, Packets.ACK or Packets.PSH, buf.copyOf(n))
                 }
+                if (c.alive) send(c, d, s, dp, sp, Packets.FIN or Packets.ACK, ByteArray(0))
                 close(k)
-            } catch (_: Exception) { close(k) }
+            } catch (_: Exception) {
+                if (c.alive) { send(c, d, s, dp, sp, Packets.RST or Packets.ACK, ByteArray(0)); close(k) }
+            }
         }.also { it.isDaemon = true; it.start() }
     }
 
-    private fun send(c: C, s: Int, d: Int, sp: Int, dp: Int, fl: Int, data: ByteArray) {
-        write(Packets.tcp(s, d, sp, dp, c.mine, c.peer, fl, data))
-        c.mine += data.size + if (fl and Packets.SYN != 0) 1 else 0
-    }
-
     private fun close(k: String) {
-        map.remove(k)?.let { it.alive = false; runCatching { it.sock.close() } }
+        map.remove(k)?.let { it.alive = false; runCatching { it.sock?.close() } }
     }
 
     fun closeAll() { map.keys.toList().forEach { close(it) } }
@@ -470,7 +603,7 @@ class SamVpnService : VpnService() {
         @Volatile var running = false
         fun start(c: Context) = c.startForegroundService(Intent(c, SamVpnService::class.java))
         fun stop(c: Context) =
-            c.startService(Intent(c, SamVpnService::class.java).setAction("stop"))
+            c.startForegroundService(Intent(c, SamVpnService::class.java).setAction("stop"))
     }
 
     private var tun: ParcelFileDescriptor? = null
@@ -480,7 +613,7 @@ class SamVpnService : VpnService() {
     private var tcp: TcpRelay? = null
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
-        if (i?.action == "stop") { stopSelf(); return START_NOT_STICKY }
+        if (i?.action == "stop") { down(); stopSelf(); return START_NOT_STICKY }
         ServiceCompat.startForeground(this, Notif.ID, Notif.build(this, "SAM", "موتور فعال"),
             if (Build.VERSION.SDK_INT >= 29)
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED else 0)
@@ -489,10 +622,15 @@ class SamVpnService : VpnService() {
     }
 
     private fun boot() {
-        Prefs.init(this)
+        Prefs.init(this); Live.invalidate()
         val b = Builder()
-        b.setSession("SAM"); b.addAddress("10.66.66.1", 24); b.addRoute("0.0.0.0", 0)
-        b.addDnsServer("1.1.1.1"); b.setMtu(1500)
+        b.setSession("SAM")
+        b.addAddress("10.66.66.1", 24)
+        b.addRoute("0.0.0.0", 0)              // IPv6 روت نمی‌شود و مستقیم از شبکهٔ واقعی می‌رود
+        val dns = systemDns()
+        if (dns.isEmpty()) { b.addDnsServer("1.1.1.1"); b.addDnsServer("8.8.8.8") }
+        else dns.forEach { runCatching { b.addDnsServer(it) } }
+        b.setMtu(1500)
         if (GAME.any { installed(it) }) {
             for (ai in packageManager.getInstalledApplications(0)) {
                 val p = ai.packageName
@@ -503,7 +641,7 @@ class SamVpnService : VpnService() {
         b.setBlocking(true)
         tun = runCatching { b.establish() }.getOrNull() ?: return
         running = true; alive = true
-        Stealth.begin()
+        Stealth.begin(); AimEngine.reset(); PacketEngine.reset()
         val out = FileOutputStream(tun!!.fileDescriptor)
         val w: (ByteArray) -> Unit = { p -> synchronized(lock) { runCatching { out.write(p) } } }
         udp = UdpProxy(w) { protect(it) }
@@ -516,11 +654,20 @@ class SamVpnService : VpnService() {
                 GameWatcher.ping()
                 val p = buf.copyOf(n); if (p.size < 20) continue
                 when (Packets.proto(p)) {
-                    Packets.UDP -> udp?.handle(p)
+                    Packets.UDP -> {
+                        val mutate = Live.get().master && Packets.dstPort(p) != 53
+                        udp?.handle(p, mutate)
+                    }
                     Packets.TCP -> tcp?.handle(p)
                 }
             }
         }.also { it.isDaemon = true; it.start() }
+    }
+
+    private fun systemDns(): List<String> {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return emptyList()
+        val lp = cm.getLinkProperties(cm.activeNetwork) ?: return emptyList()
+        return lp.dnsServers.mapNotNull { it.hostAddress }
     }
 
     private fun installed(p: String) =
@@ -530,6 +677,7 @@ class SamVpnService : VpnService() {
         alive = false; running = false
         udp?.close(); tcp?.closeAll()
         runCatching { tun?.close() }; tun = null
+        AimEngine.reset(); PacketEngine.reset()
     }
 
     override fun onRevoke() = down()
@@ -601,7 +749,7 @@ class FloatingPanel(
         }
         val name = TextView(c).apply { text = m.title; setTextColor(Color.WHITE); textSize = 13f }
         val pct = TextView(c).apply {
-            text = "کمک به هدشات: ${Prefs.percent(m.id)}%"
+            text = "${Prefs.percent(m.id)}%"
             setTextColor(0xFF00E5FF.toInt()); textSize = 11f; setPadding(dp(10), 0, 0, 0)
         }
         val sw = Switch(c).apply {
@@ -626,7 +774,7 @@ class FloatingPanel(
                     Prefs.setPercent(m.id, real)
                     Prefs.setEnabled(m.id, true)
                     sw.isChecked = true
-                    pct.text = "کمک به هدشات: $real%"
+                    pct.text = "$real%"
                     warn?.visibility =
                         if (m.warnAbove?.let { real > it } == true) View.VISIBLE else View.GONE
                 }
@@ -836,17 +984,17 @@ class MainActivity : Activity() {
         val f = Environment.isExternalStorageManager()
         val o = Settings.canDrawOverlays(this)
         val v = VpnService.prepare(this) == null
-        tvF.text = if (f) "داده شد" else "داده نشده"
-        tvO.text = if (o) "داده شد" else "داده نشده"
-        tvV.text = if (v) "داده شد" else "داده نشده"
+        tvF.text = if (f) "داده شد" else "داده نشد"
+        tvO.text = if (o) "داده شد" else "داده نشد"
+        tvV.text = if (v) "داده شد" else "داده نشد"
         tvF.setTextColor(if (f) 0xFF00E5FF.toInt() else 0xFFFF5252.toInt())
         tvO.setTextColor(if (o) 0xFF00E5FF.toInt() else 0xFFFF5252.toInt())
         tvV.setTextColor(if (v) 0xFF00E5FF.toInt() else 0xFFFF5252.toInt())
         btnStart.isEnabled = f && o && v
-        tvP.text = if (Prefs.patchApplied()) "پچ اعمال شده" else "پچ اعمال نشده"
+        tvP.text = if (Prefs.patchApplied()) "پچ اعمال شد" else "پچ اعمال نشد"
     }
 
-    private fun go() {
+    private fun go() {ا
         Prefs.setMaster(true)
         OverlayService.start(this)
         SamVpnService.start(this)
