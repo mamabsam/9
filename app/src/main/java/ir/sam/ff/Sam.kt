@@ -690,7 +690,7 @@ class OverlayService : Service() {
 
     private fun add() {
         val panel = FloatingPanel(this,
-            onMaster = { SamVpnService.stop(this) },
+            onMaster = { if (it) SamVpnService.start(this) else SamVpnService.stop(this) },
             onPatch = {
                 Thread {
                     val msg = GamePatcher.apply(this)
@@ -849,7 +849,7 @@ class MainActivity : Activity() {
     private fun go() {
         Prefs.setMaster(true)
         OverlayService.start(this)
-        SamVpnService.stop(this)
+        SamVpnService.start(this)
         Toast.makeText(this, "SAM روشن شد — وارد بازی شو", Toast.LENGTH_SHORT).show()
     }
 
